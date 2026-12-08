@@ -87,7 +87,7 @@ function net(){$('net').textContent=queue.length?('⏳ '+queue.length+' lượt 
 function hhmm(){var d=new Date();return ('0'+d.getHours()).slice(-2)+':'+('0'+d.getMinutes()).slice(-2)}
 
 // ---- Server ----
-var API='DÁN_LINK_EXEC_VÀO_ĐÂY'; // link Ứng dụng web Apps Script (…/exec)
+var API='https://script.google.com/macros/s/AKfycbyXVPBqJE2Zd3aEH6XHTgiFr2YUi2vQJqzuZ54iMNymJf2JhjR8ofRMyJ-YXvEBE8vz/exec'; // link Ứng dụng web Apps Script (…/exec)
 var GAS=typeof google!=='undefined'&&google.script&&google.script.run;
 var code=LS.get('code','');
 function run(fn,args,ok,bad){bad=bad||function(){};
