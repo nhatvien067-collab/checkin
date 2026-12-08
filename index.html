@@ -83,11 +83,11 @@ function norm(s){return String(s||'').toUpperCase().replace(/[^A-Z0-9]/g,'')}
 function fold(s){return String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/đ/g,'d').replace(/Đ/g,'D').toLowerCase()}
 function build(){idx={};people.forEach(function(p){(p.t||[]).forEach(function(t){idx[t]=p})});LS.set('people',people);count()}
 function count(){var c=people.filter(function(p){return p.c}).length;$('cnt').textContent=c+' / '+people.length}
-function net(){$('net').textContent=queue.length?('⏳ '+queue.length+' lượt chờ gửi'):(navigator.onLine===false?'⚠️ mất mạng':'')}
+function net(){var t=queue.length?('⏳ '+queue.length+' lượt chờ gửi'):(navigator.onLine===false?'⚠️ mất mạng':'');var w=$('camwarn');if(lastErr){w.textContent=lastErr+(t?' · '+t:'');w.classList.remove('hidden')}$('net').textContent=t}
 function hhmm(){var d=new Date();return ('0'+d.getHours()).slice(-2)+':'+('0'+d.getMinutes()).slice(-2)}
 
 // ---- Server ----
-var API='https://script.google.com/macros/s/AKfycbyXVPBqJE2Zd3aEH6XHTgiFr2YUi2vQJqzuZ54iMNymJf2JhjR8ofRMyJ-YXvEBE8vz/exec'; // link Ứng dụng web Apps Script (…/exec)
+var API='https://script.google.com/macros/s/AKfycbx_KjryXSiVecNhA1hUd-7a62EQi3ZZDZJz01RiUGj8bFk534o1Pu6voL2TTzVHBhQ/exec'; // link Ứng dụng web Apps Script (…/exec)
 var GAS=typeof google!=='undefined'&&google.script&&google.script.run;
 var code=LS.get('code','');
 function run(fn,args,ok,bad){bad=bad||function(){};
@@ -95,14 +95,15 @@ function run(fn,args,ok,bad){bad=bad||function(){};
   var a=fn.replace('api_',''),u=API+'?a='+a+'&c='+encodeURIComponent(code);
   if(a==='checkin')u+='&key='+encodeURIComponent(args[0])+'&gate='+encodeURIComponent(args[1])+'&how='+encodeURIComponent(args[2]||'')+'&raw='+encodeURIComponent(args[3]||'');
   if(a==='undo')u+='&key='+encodeURIComponent(args[0])+'&gate='+encodeURIComponent(args[1]);
-  fetch(u).then(function(r){return r.json()}).then(function(j){
+  fetch(u).then(function(r){return r.text()}).then(function(t){try{return JSON.parse(t)}catch(e){throw new Error(/<html|<!doctype/i.test(t)?(/accounts\.google|ServiceLogin/.test(t)?'Apps Script đòi đăng nhập → Triển khai lại, chọn Bất kỳ ai':'Apps Script chưa chạy bản Code.gs mới → Triển khai phiên bản mới'):'Phản hồi lạ từ Apps Script')}}).then(function(j){
     if(j.err==='BAD_CODE'){LS.set('code','');alert('Sai mã truy cập, nhập lại.');location.reload();return}
     if(j.err)bad(new Error(j.err));else ok(j.ok)}).catch(bad)}
-function refresh(){run('api_list',[],function(list){
+var lastErr='';
+function refresh(){run('api_list',[],function(list){lastErr='';
   var pend={};queue.forEach(function(q){pend[q.key]=1});
   var old={};people.forEach(function(p){old[p.k]=p});
   list.forEach(function(p){if(!p.c&&pend[p.k]&&old[p.k]){p.c=true;p.at=old[p.k].at;p.g=old[p.k].g}});
-  people=list;build();search()})}
+  people=list;build();search();net()},function(e){lastErr='⚠️ Không lấy được danh sách: '+(e&&e.message||e);net()})}
 var flushing=false;
 function flush(){
   if(flushing||!queue.length){net();return}
@@ -114,7 +115,7 @@ function flush(){
     }
     if(r.st==='ok'&&!q.local){show('ok','✅',r.n,'Vừa có trong danh sách mới — đã check-in');refresh()}
     net();flush();
-  },function(){flushing=false;net();setTimeout(flush,4000)});
+  },function(e){flushing=false;lastErr='⚠️ Không gửi được lên sheet: '+(e&&e.message||e);net();setTimeout(flush,4000)});
   net();
 }
 function enqueue(item){queue.push(item);LS.set('queue',queue);flush()}
