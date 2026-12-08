@@ -117,7 +117,7 @@ function refresh(){
       var x=st[k],p={k:k,n:n,s:'',m:m,p:String(cell(c[2])||''),t:tokens(m),c:!!(x&&x.n>0),at:x?x.at:'',g:x?x.g:''};
       var mm=mine[k];if(mm){p.c=mm.act==='vào';p.at=mm.at;p.g=mm.g}
       list.push(p)});
-    people=list;lastErr='';build();search();net()
+    people=list;lastErr='';build();if(document.activeElement!==$('q'))search();net()
   }).catch(function(e){lastErr='⚠️ Không lấy được danh sách: '+(e&&e.message||e);net()})}
 var flushing=false;
 function flush(){
