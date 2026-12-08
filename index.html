@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html>
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<style>
+:root{--bg:#14121a;--card:#1f1c28;--fg:#f4f1fa;--mute:#a39db3;--acc:#b48cff;--ok:#1f9d55;--dup:#d69e00;--bad:#d64545;--line:#332e40}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-tap-highlight-color:transparent}
+.wrap{max-width:520px;margin:0 auto;padding:12px 14px 40px}
+h1{font-size:20px;margin:4px 0 2px}
+.mute{color:var(--mute);font-size:14px}
+.top{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.pill{background:var(--card);border:1px solid var(--line);border-radius:999px;padding:4px 10px;font-size:13px;white-space:nowrap}
+.count{font-size:28px;font-weight:700}
+#reader{width:100%;border-radius:14px;overflow:hidden;background:#000;margin-top:10px;min-height:200px}
+#reader video{object-fit:cover}
+.row{display:flex;gap:8px;margin-top:10px}
+button{font:inherit;border:0;border-radius:12px;padding:12px 14px;background:var(--card);color:var(--fg);border:1px solid var(--line)}
+button.pri{background:var(--acc);color:#1a1225;font-weight:700;border:0}
+button.big{width:100%;padding:18px;font-size:18px}
+input{font:inherit;width:100%;padding:12px 14px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--fg)}
+.list{margin-top:8px;display:flex;flex-direction:column;gap:6px}
+.item{display:flex;justify-content:space-between;align-items:center;gap:10px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.item b{display:block}
+.item small{color:var(--mute)}
+.tag{font-size:13px;color:var(--dup);white-space:nowrap}
+#ov{position:fixed;inset:0;display:none;flex-direction:column;justify-content:center;align-items:center;text-align:center;padding:24px;z-index:9}
+#ov.on{display:flex}
+#ov .ic{font-size:72px;line-height:1}
+#ov .nm{font-size:30px;font-weight:800;margin-top:10px}
+#ov .sb{font-size:18px;margin-top:6px;opacity:.9}
+.ok{background:var(--ok)}.dup{background:var(--dup);color:#1d1600}.bad{background:var(--bad)}
+#undo{display:none}
+.hidden{display:none!important}
+.warn{background:#3a2a10;border:1px solid #6b4c12;border-radius:12px;padding:10px 12px;margin-top:10px;font-size:14px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <!-- Màn hình đặt tên máy (chỉ lần đầu) -->
+  <section id="setup" class="hidden">
+    <h1>Check-in GLITCH</h1>
+    <p class="mute">Đặt tên cho máy này để biết ai check-in ở cổng nào.</p>
+    <input id="gatein" placeholder="VD: Cổng 1" autocomplete="off">
+    <input id="codein" placeholder="Mã truy cập (BCN gửi)" autocomplete="off" style="margin-top:8px">
+    <div class="row"><button class="pri big" id="go">Bắt đầu quét</button></div>
+  </section>
+
+  <section id="main" class="hidden">
+    <div class="top">
+      <div><div class="count" id="cnt">0 / 0</div><div class="mute">đã vào</div></div>
+      <div style="text-align:right"><span class="pill" id="gatepill"></span><div class="mute" id="net" style="margin-top:4px"></div></div>
+    </div>
+
+    <div id="reader"></div>
+    <div id="camwarn" class="warn hidden"></div>
+    <div class="row">
+      <button id="torch" class="hidden" style="flex:1">🔦 Đèn</button>
+      <button id="snap" class="hidden pri" style="flex:2">📷 Chụp thẻ</button>
+      <input id="file" type="file" accept="image/*" capture="environment" class="hidden">
+    </div>
+    <div class="row"><button id="undo" style="width:100%"></button></div>
+
+    <div style="margin-top:16px">
+      <input id="q" placeholder="Thẻ mờ? Gõ vài số cuối MSSV / tên / SĐT" autocomplete="off" inputmode="search">
+      <div class="list" id="res"></div>
+    </div>
+    <p class="mute" style="margin-top:18px">Người không có trong danh sách: máy tự ghi vào tab "Quét không khớp" — người ở laptop nhập tay.</p>
+    <p class="mute"><a href="#" id="rename" style="color:var(--mute)">Đổi tên máy</a> · <a href="#" id="reload" style="color:var(--mute)">Tải lại danh sách</a></p>
+  </section>
+</div>
+<div id="ov" onclick="hideOv()"><div class="ic" id="ovi"></div><div class="nm" id="ovn"></div><div class="sb" id="ovs"></div></div>
+
+<script>
+var LS={get:function(k,d){try{var v=localStorage.getItem('ci:'+k);return v==null?d:JSON.parse(v)}catch(e){return d}},set:function(k,v){try{localStorage.setItem('ci:'+k,JSON.stringify(v))}catch(e){}}};
+var gate=LS.get('gate',''), people=LS.get('people',[]), queue=LS.get('queue',[]), idx={}, lastCode='', lastAt=0, lastOk=null, scanner=null, busyOv=false, torchOn=false;
+var $=function(id){return document.getElementById(id)};
+
+function norm(s){return String(s||'').toUpperCase().replace(/[^A-Z0-9]/g,'')}
+function fold(s){return String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/đ/g,'d').replace(/Đ/g,'D').toLowerCase()}
+function build(){idx={};people.forEach(function(p){(p.t||[]).forEach(function(t){idx[t]=p})});LS.set('people',people);count()}
+function count(){var c=people.filter(function(p){return p.c}).length;$('cnt').textContent=c+' / '+people.length}
+function net(){$('net').textContent=queue.length?('⏳ '+queue.length+' lượt chờ gửi'):(navigator.onLine===false?'⚠️ mất mạng':'')}
+function hhmm(){var d=new Date();return ('0'+d.getHours()).slice(-2)+':'+('0'+d.getMinutes()).slice(-2)}
+
+// ---- Server ----
+var API='DÁN_LINK_EXEC_VÀO_ĐÂY'; // link Ứng dụng web Apps Script (…/exec)
+var GAS=typeof google!=='undefined'&&google.script&&google.script.run;
+var code=LS.get('code','');
+function run(fn,args,ok,bad){bad=bad||function(){};
+  if(GAS){google.script.run.withSuccessHandler(ok).withFailureHandler(bad)[fn].apply(null,args);return}
+  var a=fn.replace('api_',''),u=API+'?a='+a+'&c='+encodeURIComponent(code);
+  if(a==='checkin')u+='&key='+encodeURIComponent(args[0])+'&gate='+encodeURIComponent(args[1])+'&how='+encodeURIComponent(args[2]||'')+'&raw='+encodeURIComponent(args[3]||'');
+  if(a==='undo')u+='&key='+encodeURIComponent(args[0])+'&gate='+encodeURIComponent(args[1]);
+  fetch(u).then(function(r){return r.json()}).then(function(j){
+    if(j.err==='BAD_CODE'){LS.set('code','');alert('Sai mã truy cập, nhập lại.');location.reload();return}
+    if(j.err)bad(new Error(j.err));else ok(j.ok)}).catch(bad)}
+function refresh(){run('api_list',[],function(list){
+  var pend={};queue.forEach(function(q){pend[q.key]=1});
+  var old={};people.forEach(function(p){old[p.k]=p});
+  list.forEach(function(p){if(!p.c&&pend[p.k]&&old[p.k]){p.c=true;p.at=old[p.k].at;p.g=old[p.k].g}});
+  people=list;build();search()})}
+var flushing=false;
+function flush(){
+  if(flushing||!queue.length){net();return}
+  flushing=true;var q=queue[0];
+  run('api_checkin',[q.key,gate,q.how,q.raw],function(r){
+    queue.shift();LS.set('queue',queue);flushing=false;
+    if(r.st==='dup'&&q.how!=='lặp'&&q.local){ // máy khác đã check trước
+      toast('⚠️ '+r.n+' đã được check-in trước đó lúc '+r.at+' ('+r.g+')');
+    }
+    if(r.st==='ok'&&!q.local){show('ok','✅',r.n,'Vừa có trong danh sách mới — đã check-in');refresh()}
+    net();flush();
+  },function(){flushing=false;net();setTimeout(flush,4000)});
+  net();
+}
+function enqueue(item){queue.push(item);LS.set('queue',queue);flush()}
+
+// ---- Kết quả ----
+var ovTimer=null;
+function show(kind,icon,name,sub,ms){
+  var o=$('ov');o.className='on '+kind;$('ovi').textContent=icon;$('ovn').textContent=name;$('ovs').textContent=sub||'';
+  busyOv=true;clearTimeout(ovTimer);ovTimer=setTimeout(hideOv,ms||1600);
+  beep(kind);if(navigator.vibrate)navigator.vibrate(kind==='ok'?80:[60,60,60,60,200]);
+}
+function hideOv(){$('ov').className='';busyOv=false}
+function toast(t){show('dup','⚠️','Chú ý',t,3500)}
+var actx=null;
+function beep(kind){try{actx=actx||new (window.AudioContext||window.webkitAudioContext)();var o=actx.createOscillator(),g=actx.createGain();o.frequency.value=kind==='ok'?1200:kind==='dup'?600:300;g.gain.value=.15;o.connect(g);g.connect(actx.destination);o.start();o.stop(actx.currentTime+(kind==='ok'?.12:.35))}catch(e){}}
+
+function checkin(p,how,raw){
+  if(p.c){show('dup','⚠️',p.n,'ĐÃ VÀO lúc '+(p.at||'?')+(p.g?' · '+p.g:''),2600);return}
+  p.c=true;p.at=hhmm();p.g=gate;build();
+  show('ok','✅',p.n,(p.s||'')+(p.m?' · '+p.m:''));
+  lastOk=p;showUndo();
+  enqueue({key:p.k,how:how,raw:raw||'',local:1});
+  search();
+}
+function onCode(text){
+  var code=norm(text);if(!code)return;
+  var t=Date.now();if(code===lastCode&&t-lastAt<4000)return; // cùng thẻ còn trong khung hình
+  lastCode=code;lastAt=t;
+  if(busyOv)return;
+  var p=idx[code];
+  if(p){checkin(p,'quét',text);return}
+  show('bad','❌','Không có trong danh sách',text+' · đã báo laptop',2600);
+  enqueue({key:code,how:'quét',raw:text});
+}
+
+// ---- Hoàn tác ----
+var undoTimer=null;
+function showUndo(){var b=$('undo');b.style.display='block';b.textContent='↩︎ Hoàn tác: '+lastOk.n;clearTimeout(undoTimer);undoTimer=setTimeout(function(){b.style.display='none'},30000)}
+$('undo').onclick=function(){
+  if(!lastOk)return;var p=lastOk;lastOk=null;$('undo').style.display='none';
+  queue=queue.filter(function(q){return q.key!==p.k});LS.set('queue',queue);
+  p.c=false;p.at='';p.g='';build();search();
+  run('api_undo',[p.k,gate],function(){},function(){toast('Chưa hoàn tác được trên sheet — bỏ tick tay ở laptop cho '+p.n)});
+};
+
+// ---- Tìm tay ----
+function search(){
+  var q=$('q').value.trim(),box=$('res');box.innerHTML='';if(q.length<2)return;
+  var f=fold(q),nq=norm(q),dq=q.replace(/\D/g,'');
+  var hits=people.filter(function(p){
+    if(fold(p.n).indexOf(f)>=0)return true;
+    if(nq.length>=3&&(p.t||[]).some(function(t){return t.indexOf(nq)>=0}))return true;
+    if(dq.length>=4&&p.p&&(p.p.indexOf(dq)>=0||dq.slice(-4)===p.p.slice(-4)))return true;return false}).slice(0,8);
+  if(!hits.length){box.innerHTML='<p class="mute">Không thấy ai. Người chưa đăng ký → nhập ở laptop.</p>';return}
+  hits.forEach(function(p){
+    var d=document.createElement('div');d.className='item';
+    d.innerHTML='<div><b></b><small></small></div>';
+    d.querySelector('b').textContent=p.n;d.querySelector('small').textContent=(p.m||'')+(p.p?' · …'+p.p.slice(-4):'');
+    if(p.c){var s=document.createElement('span');s.className='tag';s.textContent='Đã vào '+(p.at||'')+(p.g?' · '+p.g:'');d.appendChild(s)}
+    else{var b=document.createElement('button');b.className='pri';b.textContent='Check-in';b.onclick=function(){checkin(p,'tìm tay');$('q').value='';search()};d.appendChild(b)}
+    box.appendChild(d)});
+}
+$('q').oninput=search;
+
+// ---- Camera ----
+function formats(){var F=Html5QrcodeSupportedFormats;return [F.CODE_39,F.CODE_128,F.CODE_93,F.CODABAR,F.ITF,F.EAN_13,F.QR_CODE]}
+function startCam(){
+  if(typeof Html5Qrcode==='undefined'){camFail('Không tải được bộ đọc mã (mạng yếu?). Dùng ô tìm tay bên dưới, có mạng thì bấm "Tải lại danh sách".');return}
+  scanner=new Html5Qrcode('reader',{formatsToSupport:formats(),verbose:false,experimentalFeatures:{useBarCodeDetectorIfSupported:true}});
+  var cfg={fps:12,qrbox:function(w,h){return {width:Math.floor(w*.92),height:Math.floor(Math.min(h*.45,w*.4))}},aspectRatio:1.333,disableFlip:false,
+    videoConstraints:{facingMode:'environment',width:{ideal:1920},height:{ideal:1080},focusMode:'continuous'}};
+  scanner.start({facingMode:'environment'},cfg,onCode,function(){}).then(function(){
+    try{var cap=scanner.getRunningTrackCapabilities();if(cap&&cap.torch)$('torch').classList.remove('hidden')}catch(e){}
+  }).catch(function(e){camFail('Trình duyệt không cho mở camera trực tiếp ('+(e&&e.name||e)+'). Bấm "📷 Chụp thẻ" để quét bằng ảnh.')});
+}
+function camFail(msg){var w=$('camwarn');w.textContent=msg;w.classList.remove('hidden');$('reader').classList.add('hidden');$('snap').classList.remove('hidden')}
+$('torch').onclick=function(){torchOn=!torchOn;scanner.applyVideoConstraints({advanced:[{torch:torchOn}]}).catch(function(){})};
+$('snap').onclick=function(){$('file').click()};
+$('file').onchange=function(){
+  var f=this.files&&this.files[0];this.value='';if(!f)return;
+  var tmp=new Html5Qrcode('reader',{formatsToSupport:formats(),verbose:false,experimentalFeatures:{useBarCodeDetectorIfSupported:true}});
+  tmp.scanFile(f,false).then(function(t){lastCode='';onCode(t)}).catch(function(){show('bad','📷','Không đọc được mã','Chụp gần hơn, thẻ nằm ngang, đủ sáng — hoặc gõ số MSSV',2600)});
+};
+
+// ---- Khởi động ----
+function begin(){
+  $('setup').classList.add('hidden');$('main').classList.remove('hidden');$('gatepill').textContent=gate;
+  build();refresh();setInterval(refresh,20000);setInterval(flush,15000);flush();startCam();
+}
+$('go').onclick=function(){var g=$('gatein').value.trim();if(!g){$('gatein').focus();return}if(!GAS){var c=$('codein').value.trim();if(!c){$('codein').focus();return}code=c;LS.set('code',c)}gate=g;LS.set('gate',g);begin()};
+$('rename').onclick=function(e){e.preventDefault();var g=window.prompt?prompt('Tên máy mới',gate):null;if(g){gate=g.trim()||gate;LS.set('gate',gate);$('gatepill').textContent=gate}};
+$('reload').onclick=function(e){e.preventDefault();refresh()};
+window.addEventListener('online',flush);
+if(GAS)$('codein').classList.add('hidden');
+if(gate&&(GAS||code))begin();else{$('setup').classList.remove('hidden');if(gate)$('gatein').value=gate}
+</script>
+</body>
+</html>
